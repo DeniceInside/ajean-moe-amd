@@ -31,6 +31,7 @@ import (
 //   CLOUD_MMPROJ=<url> lien vers le projecteur vision (optionnel)
 //   CLOUD_DRAFT=<url> lien vers le modèle draft GGUF (optionnel)
 //   CLOUD_N_PREDICT=N budget de sortie par défaut (optionnel)
+//   CLOUD_IMAGE=<image> image Docker llama.cpp (optionnel, ex. ghcr.io/ggml-org/llama.cpp:server-cuda13-b13209)
 //
 // Le déploiement passe par la CLI `modal` (pip install modal + modal setup sur
 // la machine qui fait tourner AJEAN). Le modèle est téléchargé une fois dans un
@@ -46,6 +47,7 @@ const (
 	cloudKeyMM      = "CLOUD_MMPROJ"    // lien direct vers le projecteur vision (mmproj .gguf), optionnel
 	cloudKeyDraft   = "CLOUD_DRAFT"     // lien direct vers un modèle draft GGUF, optionnel
 	cloudKeyPredict = "CLOUD_N_PREDICT" // tokens à générer par défaut (requête explicite prioritaire)
+	cloudKeyImage   = "CLOUD_IMAGE"     // image Docker Modal (optionnel, ex. ghcr.io/ggml-org/llama.cpp:server-cuda13-b13209)
 	cloudVolume     = "ajean-models"
 )
 
@@ -107,6 +109,11 @@ func cloudFingerprint(cfg map[string]string) string {
 	// dans les arguments.
 	if d := strings.TrimSpace(cfg[cloudKeyDraft]); d != "" {
 		fp["d"] = d
+	}
+	// L'image n'est pas obligatoire : ne pas la mettre dans l'empreinte si vide,
+	// sinon tous les presets existants se ferait redéployer.
+	if img := strings.TrimSpace(cfg[cloudKeyImage]); img != "" {
+		fp["img"] = img
 	}
 	return configFingerprint(fp)
 }
@@ -285,7 +292,8 @@ import modal
 
 CFG = json.loads(%q)
 
-image = modal.Image.from_registry("ghcr.io/ggml-org/llama.cpp:server-cuda", add_python="3.11").entrypoint([])
+image_tag = CFG.get("image") or "ghcr.io/ggml-org/llama.cpp:server-cuda"
+image = modal.Image.from_registry(image_tag, add_python="3.11").entrypoint([])
 models = modal.Volume.from_name(%q, create_if_missing=True)
 app = modal.App(CFG["app"], image=image)
 
@@ -416,7 +424,7 @@ func runCloudDeploy(cfg map[string]string) (string, error) {
 	fmt.Sscan(cloudIdle(cfg), &idle)
 	spec, _ := json.Marshal(map[string]any{
 		"app": app, "gpu": cloudGPU(cfg), "idle": idle, "memory": 32768,
-		"files": cloudFiles(cfg), "args": args,
+		"files": cloudFiles(cfg), "args": args, "image": strings.TrimSpace(cfg[cloudKeyImage]),
 	})
 	dir := filepath.Join(AjeanHome(), "cloud")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
